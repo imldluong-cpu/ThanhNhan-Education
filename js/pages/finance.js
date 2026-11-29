@@ -14,7 +14,11 @@ Router.register('finance', async (container) => {
     let selectedYear = String(new Date().getFullYear());
     let customStart = DB.today();
     let customEnd = DB.today();
+    let records = [];
     let actualClassPnL = [];
+    let searchQuery = '';
+    let filterType = '';
+    let filterCategory = '';
 
     async function loadData() {
         try {
@@ -143,31 +147,156 @@ Router.register('finance', async (container) => {
         return colors[cat] || 'neutral';
     }
 
+    function getFilteredRecords() {
+        const q = (searchQuery || '').trim().toLowerCase();
+        let qDigits = q.replace(/[.,\s₫đ]/g, '');
+        if (/^\d+k$/.test(qDigits)) {
+            qDigits = String(parseInt(qDigits, 10) * 1000);
+        }
+
+        return records.filter(r => {
+            if (filterType && r.type !== filterType) return false;
+            if (filterCategory && (r.category || '') !== filterCategory) return false;
+            if (!q) return true;
+
+            const descStr = (r.description || '').toLowerCase();
+            const catStr = (r.category || '').toLowerCase();
+            const dateStr = `${r.date || ''} ${DB.formatDate(r.date).toLowerCase()}`;
+            const amountNum = String(r.amount || 0);
+            const amountFormatted = DB.formatCurrency(r.amount || 0).toLowerCase();
+
+            const matchText = descStr.includes(q) || catStr.includes(q) || dateStr.includes(q);
+            const matchAmount = (qDigits && /^\d+$/.test(qDigits) && amountNum.includes(qDigits)) || amountFormatted.includes(q);
+            return matchText || matchAmount;
+        });
+    }
+
     function renderFilterBar() {
         const bar = document.getElementById('finance-filter-bar');
         if (!bar) return;
         
         let inputsHtml = '';
         if (filterMode === 'month') {
-            inputsHtml = `<input type="month" class="input" value="${selectedMonth}" onchange="FinancePage.changeFilter('month', this.value)">`;
+            inputsHtml = `<input type="month" class="input" value="${selectedMonth}" onchange="FinancePage.changeFilter('month', this.value)" style="max-width:170px;">`;
         } else if (filterMode === 'year') {
             inputsHtml = `<input type="number" class="input" value="${selectedYear}" placeholder="Năm (VD: 2024)" onchange="FinancePage.changeFilter('year', this.value)" style="width:120px;">`;
         } else if (filterMode === 'custom') {
             inputsHtml = `
-                <input type="date" class="input" value="${customStart}" onchange="FinancePage.changeFilter('customStart', this.value)">
+                <input type="date" class="input" value="${customStart}" onchange="FinancePage.changeFilter('customStart', this.value)" style="max-width:155px;">
                 <span style="display:flex;align-items:center;color:var(--text-muted);">-</span>
-                <input type="date" class="input" value="${customEnd}" onchange="FinancePage.changeFilter('customEnd', this.value)">
+                <input type="date" class="input" value="${customEnd}" onchange="FinancePage.changeFilter('customEnd', this.value)" style="max-width:155px;">
             `;
         }
 
+        const defaultCategories = ['Học phí', 'Lương GV', 'Điện nước', 'Thuê mặt bằng', 'Vật tư', 'Khác'];
+        const extraCategories = [...new Set(records.map(r => r.category).filter(c => c && !defaultCategories.includes(c)))];
+        const allCategories = [...defaultCategories, ...extraCategories];
+
         bar.innerHTML = `
-            <select class="select" onchange="FinancePage.changeFilterMode(this.value)" style="width:160px;">
+            <select class="select" onchange="FinancePage.changeFilterMode(this.value)" style="width:145px;">
                 <option value="month" ${filterMode === 'month' ? 'selected' : ''}>Theo tháng</option>
                 <option value="year" ${filterMode === 'year' ? 'selected' : ''}>Theo năm</option>
                 <option value="custom" ${filterMode === 'custom' ? 'selected' : ''}>Tùy chỉnh</option>
             </select>
             ${inputsHtml}
+            <div style="position:relative;flex:1;min-width:220px;max-width:340px;">
+                <input type="text" class="input" id="finance-search-input" value="${(searchQuery || '').replace(/"/g, '&quot;')}" placeholder="🔍 Tìm mô tả hoặc số tiền (VD: 625000, Toán 10...)" oninput="FinancePage.onSearchInput(this.value)" style="width:100%;padding-right:28px;">
+                ${searchQuery ? `<button type="button" onclick="FinancePage.onSearchInput('', true)" title="Xóa tìm kiếm" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:14px;">✕</button>` : ''}
+            </div>
+            <select class="select" id="finance-type-filter" onchange="FinancePage.onTypeFilter(this.value)" style="width:165px;">
+                <option value="" ${!filterType ? 'selected' : ''}>-- Tất cả Loại --</option>
+                <option value="revenue" ${filterType === 'revenue' ? 'selected' : ''}>🟢 Khoản Thu</option>
+                <option value="expense" ${filterType === 'expense' ? 'selected' : ''}>🔴 Khoản Chi</option>
+            </select>
+            <select class="select" id="finance-category-filter" onchange="FinancePage.onCategoryFilter(this.value)" style="width:185px;">
+                <option value="" ${!filterCategory ? 'selected' : ''}>-- Tất cả Danh mục --</option>
+                ${allCategories.map(cat => `<option value="${cat}" ${filterCategory === cat ? 'selected' : ''}>📁 ${cat}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="finance-reset-btn" onclick="FinancePage.resetFilters()" style="display:${(searchQuery || filterType || filterCategory) ? 'inline-flex' : 'none'};">
+                ✕ Bỏ lọc
+            </button>
         `;
+    }
+
+    function buildRecordsSectionHtml(periodLabel) {
+        const filtered = getFilteredRecords();
+        const isFiltered = Boolean((searchQuery && searchQuery.trim()) || filterType || filterCategory);
+
+        let filteredRev = 0, filteredExp = 0;
+        filtered.forEach(r => {
+            if (r.type === 'revenue') filteredRev += (r.amount || 0);
+            else if (r.type === 'expense') filteredExp += (r.amount || 0);
+        });
+        const filteredNet = filteredRev - filteredExp;
+
+        const filterSummaryBanner = isFiltered ? `
+            <div style="padding:10px 16px;background:var(--bg-glass);border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;">
+                <div>
+                    🔍 Kết quả lọc: <strong>${filtered.length}</strong> / ${records.length} bản ghi
+                    ${filterType ? `<span class="badge badge-${filterType === 'revenue' ? 'success' : 'danger'}" style="margin-left:6px;">${filterType === 'revenue' ? 'Khoản Thu' : 'Khoản Chi'}</span>` : ''}
+                    ${filterCategory ? `<span class="badge badge-${getCategoryBadge(filterCategory)}" style="margin-left:6px;">${filterCategory}</span>` : ''}
+                    ${searchQuery ? `<span class="badge badge-neutral" style="margin-left:6px;">Từ khóa: "${searchQuery}"</span>` : ''}
+                </div>
+                <div style="display:flex;gap:14px;flex-wrap:wrap;">
+                    <span>Tổng thu lọc: <strong style="color:var(--success-500);">+${DB.formatCurrency(filteredRev)}</strong></span>
+                    <span>Tổng chi lọc: <strong style="color:var(--danger-500);">-${DB.formatCurrency(filteredExp)}</strong></span>
+                    <span>Chênh lệch: <strong style="color:${filteredNet >= 0 ? 'var(--info-500)' : 'var(--danger-500)'};">${DB.formatCurrency(filteredNet)}</strong></span>
+                </div>
+            </div>
+        ` : '';
+
+        return `
+            <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <h3>Chi tiết thu/chi ${periodLabel}</h3>
+                <span class="badge badge-neutral">${isFiltered ? `${filtered.length} / ${records.length} bản ghi` : `${records.length} bản ghi`}</span>
+            </div>
+            ${filterSummaryBanner}
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr><th>Ngày</th><th>Loại</th><th>Danh mục</th><th>Mô tả</th><th style="text-align:right;">Số tiền</th><th>Thao tác</th></tr>
+                    </thead>
+                    <tbody>
+                        ${filtered.length === 0 ? `<tr><td colspan="6"><div class="empty-state"><p>${isFiltered ? 'Không tìm thấy bản ghi thu/chi phù hợp với bộ lọc' : 'Chưa có dữ liệu'}</p></div></td></tr>` :
+                        filtered.map(r => `<tr style="background:${r.type === 'revenue' ? 'rgba(34,197,94,0.03)' : 'rgba(239,68,68,0.03)'};">
+                            <td>${DB.formatDate(r.date)}</td>
+                            <td><span class="badge badge-${r.type === 'revenue' ? 'success' : 'danger'}">${r.type === 'revenue' ? 'Thu' : 'Chi'}</span></td>
+                            <td><span class="badge badge-${getCategoryBadge(r.category)}">${r.category || '—'}</span></td>
+                            <td>${r.description || ''}</td>
+                            <td style="text-align:right;font-weight:700;color:${r.type === 'revenue' ? 'var(--success-400)' : 'var(--danger-400)'};">
+                                ${r.type === 'revenue' ? '+' : '-'}${DB.formatCurrency(r.amount || 0)}
+                            </td>
+                            <td>
+                                <div class="table-actions">
+                                    <button class="btn-icon" title="Sửa" onclick="FinancePage.edit('${r.id}')"><i data-lucide="pencil"></i></button>
+                                    <button class="btn-icon" title="Xóa" onclick="FinancePage.remove('${r.id}')"><i data-lucide="trash-2"></i></button>
+                                </div>
+                            </td>
+                        </tr>`).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function getPeriodLabel() {
+        if (filterMode === 'month') {
+            return `tháng ${selectedMonth.split('-')[1]}/${selectedMonth.split('-')[0]}`;
+        } else if (filterMode === 'year') {
+            return `năm ${selectedYear}`;
+        }
+        return `từ ${DB.formatDate(customStart)} đến ${DB.formatDate(customEnd)}`;
+    }
+
+    function renderRecordsSectionOnly() {
+        const card = document.getElementById('finance-records-card');
+        if (!card) return;
+        card.innerHTML = buildRecordsSectionHtml(getPeriodLabel());
+        const resetBtn = document.getElementById('finance-reset-btn');
+        if (resetBtn) {
+            resetBtn.style.display = (searchQuery || filterType || filterCategory) ? 'inline-flex' : 'none';
+        }
+        if (window.lucide) lucide.createIcons();
     }
 
     function renderContent() {
@@ -175,14 +304,7 @@ Router.register('finance', async (container) => {
         if (!content) return;
 
         const summary = getSummary();
-        let periodLabel = '';
-        if (filterMode === 'month') {
-            periodLabel = `tháng ${selectedMonth.split('-')[1]}/${selectedMonth.split('-')[0]}`;
-        } else if (filterMode === 'year') {
-            periodLabel = `năm ${selectedYear}`;
-        } else {
-            periodLabel = `từ ${DB.formatDate(customStart)} đến ${DB.formatDate(customEnd)}`;
-        }
+        const periodLabel = getPeriodLabel();
 
         content.innerHTML = `
             <div class="finance-summary stagger">
@@ -207,36 +329,8 @@ Router.register('finance', async (container) => {
                 </div>
             </div>
 
-            <div class="card">
-                <div class="card-header">
-                    <h3>Chi tiết thu/chi ${periodLabel}</h3>
-                    <span class="badge badge-neutral">${records.length} bản ghi</span>
-                </div>
-                <div class="table-container">
-                    <table>
-                        <thead>
-                            <tr><th>Ngày</th><th>Loại</th><th>Danh mục</th><th>Mô tả</th><th style="text-align:right;">Số tiền</th><th>Thao tác</th></tr>
-                        </thead>
-                        <tbody>
-                            ${records.length === 0 ? '<tr><td colspan="6"><div class="empty-state"><p>Chưa có dữ liệu</p></div></td></tr>' :
-                            records.map(r => `<tr style="background:${r.type === 'revenue' ? 'rgba(34,197,94,0.03)' : 'rgba(239,68,68,0.03)'};">
-                                <td>${DB.formatDate(r.date)}</td>
-                                <td><span class="badge badge-${r.type === 'revenue' ? 'success' : 'danger'}">${r.type === 'revenue' ? 'Thu' : 'Chi'}</span></td>
-                                <td><span class="badge badge-${getCategoryBadge(r.category)}">${r.category || '—'}</span></td>
-                                <td>${r.description || ''}</td>
-                                <td style="text-align:right;font-weight:700;color:${r.type === 'revenue' ? 'var(--success-400)' : 'var(--danger-400)'};">
-                                    ${r.type === 'revenue' ? '+' : '-'}${DB.formatCurrency(r.amount || 0)}
-                                </td>
-                                <td>
-                                    <div class="table-actions">
-                                        <button class="btn-icon" title="Sửa" onclick="FinancePage.edit('${r.id}')"><i data-lucide="pencil"></i></button>
-                                        <button class="btn-icon" title="Xóa" onclick="FinancePage.remove('${r.id}')"><i data-lucide="trash-2"></i></button>
-                                    </div>
-                                </td>
-                            </tr>`).join('')}
-                        </tbody>
-                    </table>
-                </div>
+            <div class="card mb-8" id="finance-records-card">
+                ${buildRecordsSectionHtml(periodLabel)}
             </div>
             
             <div class="card">
@@ -403,6 +497,33 @@ Router.register('finance', async (container) => {
             else if (field === 'customStart') customStart = val;
             else if (field === 'customEnd') customEnd = val;
             loadData();
+        },
+
+        onSearchInput(val, clearInput = false) {
+            searchQuery = val || '';
+            if (clearInput) {
+                const inp = document.getElementById('finance-search-input');
+                if (inp) inp.value = '';
+            }
+            renderRecordsSectionOnly();
+        },
+
+        onTypeFilter(val) {
+            filterType = val || '';
+            renderRecordsSectionOnly();
+        },
+
+        onCategoryFilter(val) {
+            filterCategory = val || '';
+            renderRecordsSectionOnly();
+        },
+
+        resetFilters() {
+            searchQuery = '';
+            filterType = '';
+            filterCategory = '';
+            renderFilterBar();
+            renderRecordsSectionOnly();
         },
 
         showAdd() {
