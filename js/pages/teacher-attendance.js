@@ -272,7 +272,7 @@ Router.register('teacher-attendance', async (container) => {
                     </h3>
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         ${filterClassId ? `
-                            <span class="badge badge-success" style="font-size:13px; padding:6px 12px; font-weight:700;">
+                            <span class="badge badge-success" style="font-size:13px; padding:6px 12px; font-weight:700; background:rgba(239,68,68,0.12); border:1.5px solid #ef4444;">
                                 💰 Lương lớp ${getClassName(filterClassId)}: ${DB.formatCurrency(displayedTotalSalary)} (${displayedTotalHours.toFixed(1)}h)
                             </span>
                             <button class="btn btn-sm btn-ghost" onclick="TAPage.changeClass('')">✕ Bỏ lọc lớp</button>
