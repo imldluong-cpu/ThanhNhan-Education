@@ -109,16 +109,6 @@ Router.register('teacher-attendance', async (container) => {
         const displayedRecords = getMyRecords();
         const baseTeacherRecords = isTeacher ? records.filter(r => isMyRecord(r)) : (filterTeacherId ? records.filter(r => isTeacherMatch(r, filterTeacherId)) : records);
 
-        // Group summary by class for the current teacher/view
-        const classSummary = {};
-        baseTeacherRecords.forEach(r => {
-            const cid = r.classId || 'other';
-            if (!classSummary[cid]) classSummary[cid] = { total: 0, hours: 0, salary: 0 };
-            classSummary[cid].total++;
-            classSummary[cid].hours += (r.hours || 0);
-            classSummary[cid].salary += (r.finalSalary || 0);
-        });
-
         const teacherAdjustments = {};
         adjustments.forEach(a => {
             const tid = getEffectiveTeacherId(a.teacherId);
@@ -126,7 +116,7 @@ Router.register('teacher-attendance', async (container) => {
             teacherAdjustments[tid].push(a);
         });
 
-        // Compute summary for all or specific teacher
+        // Compute finalSalary for every record first & summary for all teachers
         const allTeachersSummary = {};
         let totalSalaryAll = 0;
 
@@ -153,6 +143,19 @@ Router.register('teacher-attendance', async (container) => {
             s.salary += adjSum;
             totalSalaryAll += adjSum;
         });
+
+        // Group summary by class for the current teacher/view (after finalSalary is computed)
+        const classSummary = {};
+        baseTeacherRecords.forEach(r => {
+            const cid = r.classId || 'other';
+            if (!classSummary[cid]) classSummary[cid] = { total: 0, hours: 0, salary: 0 };
+            classSummary[cid].total++;
+            classSummary[cid].hours += (r.hours || 0);
+            classSummary[cid].salary += (r.finalSalary || 0);
+        });
+
+        const displayedTotalHours = displayedRecords.reduce((sum, r) => sum + (r.hours || 0), 0);
+        const displayedTotalSalary = displayedRecords.reduce((sum, r) => sum + (r.finalSalary || 0), 0);
 
         let html = '';
 
@@ -218,6 +221,12 @@ Router.register('teacher-attendance', async (container) => {
                                     <div style="font-size:11px; color:var(--text-muted);">Lương tháng ${selectedMonth}</div>
                                     <div style="font-size:18px; font-weight:800; color:var(--success-500);">${DB.formatCurrency(tSummary.salary)}</div>
                                 </div>
+                                ${filterClassId ? `
+                                    <div style="background:rgba(37,99,235,0.08); padding:8px 14px; border-radius:var(--radius-md); text-align:center; border:1px solid var(--primary-500);">
+                                        <div style="font-size:11px; color:var(--primary-600); font-weight:600;">Lương lớp ${getClassName(filterClassId)}</div>
+                                        <div style="font-size:18px; font-weight:800; color:var(--primary-600);">${DB.formatCurrency(displayedTotalSalary)}</div>
+                                    </div>
+                                ` : ''}
                             </div>
                         </div>
                         <div style="display:flex; gap:8px; margin-top:16px; padding-top:12px; border-top:1px dashed var(--border-color);">
@@ -246,7 +255,7 @@ Router.register('teacher-attendance', async (container) => {
                         const isActive = filterClassId === cid;
                         return `
                             <button class="btn btn-sm ${isActive ? 'btn-primary' : 'btn-secondary'}" style="border-radius:20px; font-size:12px; padding:4px 14px; font-weight:600;" onclick="TAPage.changeClass('${cid}')">
-                                📚 ${getClassName(cid)} (${cs.total} ca • ${cs.hours.toFixed(1)}h)
+                                📚 ${getClassName(cid)} (${cs.total} ca • ${cs.hours.toFixed(1)}h • ${DB.formatCurrency(cs.salary)})
                             </button>
                         `;
                     }).join('')}
@@ -261,7 +270,14 @@ Router.register('teacher-attendance', async (container) => {
                     <h3 style="margin:0; font-size:15px; font-weight:700;">
                         <i data-lucide="list"></i> Danh sách ca dạy ${filterTeacherId ? `- ${getTeacherName(filterTeacherId)}` : ''} ${filterClassId ? `[Lớp: ${getClassName(filterClassId)}]` : ''} (Hiện có: ${displayedRecords.length} ca)
                     </h3>
-                    ${filterClassId ? `<button class="btn btn-sm btn-ghost" onclick="TAPage.changeClass('')">✕ Bỏ lọc lớp</button>` : ''}
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        ${filterClassId ? `
+                            <span class="badge badge-success" style="font-size:13px; padding:6px 12px; font-weight:700;">
+                                💰 Lương lớp ${getClassName(filterClassId)}: ${DB.formatCurrency(displayedTotalSalary)} (${displayedTotalHours.toFixed(1)}h)
+                            </span>
+                            <button class="btn btn-sm btn-ghost" onclick="TAPage.changeClass('')">✕ Bỏ lọc lớp</button>
+                        ` : ''}
+                    </div>
                 </div>
                 <div class="table-container">
                     <table>
@@ -310,7 +326,19 @@ Router.register('teacher-attendance', async (container) => {
             `).join('');
         }
 
-        html += '</tbody></table></div></div>';
+        const totalColSpan = isOwner && !filterTeacherId ? 4 : 3;
+        html += `</tbody>${displayedRecords.length > 0 ? `
+            <tfoot>
+                <tr style="background:var(--bg-glass); font-weight:700; border-top:2px solid var(--border-color);">
+                    <td colspan="${totalColSpan}" style="text-align:right; color:var(--text-secondary);">
+                        Tổng cộng ${filterClassId ? `lớp ${getClassName(filterClassId)} ` : ''}(${displayedRecords.length} ca):
+                    </td>
+                    <td style="text-align:center; color:var(--text-primary);">${displayedTotalHours.toFixed(1)}h</td>
+                    <td style="text-align:right; color:var(--success-500); font-size:15px;">${DB.formatCurrency(displayedTotalSalary)}</td>
+                    <td colspan="2"></td>
+                </tr>
+            </tfoot>
+        ` : ''}</table></div></div>`;
 
         // Summary cards section
         if (isOwner && !filterTeacherId && Object.keys(allTeachersSummary).length > 0) {
