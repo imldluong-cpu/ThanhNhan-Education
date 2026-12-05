@@ -255,7 +255,7 @@ Router.register('teacher-attendance', async (container) => {
                         const isActive = filterClassId === cid;
                         return `
                             <button class="btn btn-sm ${isActive ? 'btn-primary' : 'btn-secondary'}" style="border-radius:20px; font-size:12px; padding:4px 14px; font-weight:600;" onclick="TAPage.changeClass('${cid}')">
-                                📚 ${getClassName(cid)} (${cs.total} ca • ${cs.hours.toFixed(1)}h • ${DB.formatCurrency(cs.salary)})
+                                📚 ${getClassName(cid)} (${cs.total} ca • ${cs.hours.toFixed(1)}h)
                             </button>
                         `;
                     }).join('')}
