@@ -89,7 +89,31 @@ const DB = {
     },
 
     async deleteClass(id) {
-        return await window.db.collection('classes').doc(id).delete();
+        await window.db.collection('classes').doc(id).delete();
+        // Cascade-delete all schedules & scheduleExceptions belonging to this deleted class
+        try {
+            const schSnap = await window.db.collection('schedules').where('classId', '==', id).get();
+            if (!schSnap.empty) {
+                const batch = window.db.batch();
+                const schIds = [];
+                schSnap.docs.forEach(d => {
+                    schIds.push(d.id);
+                    batch.delete(d.ref);
+                });
+                await batch.commit();
+
+                for (const schId of schIds) {
+                    const exSnap = await window.db.collection('scheduleExceptions').where('scheduleId', '==', schId).get();
+                    if (!exSnap.empty) {
+                        const exBatch = window.db.batch();
+                        exSnap.docs.forEach(exDoc => exBatch.delete(exDoc.ref));
+                        await exBatch.commit();
+                    }
+                }
+            }
+        } catch (e) {
+            console.warn('Cascade delete schedules for class error:', e);
+        }
     },
 
     // === ATTENDANCE ===
@@ -415,7 +439,18 @@ const DB = {
     },
 
     async deleteSchedule(id) {
-        return await window.db.collection('schedules').doc(id).delete();
+        await window.db.collection('schedules').doc(id).delete();
+        // Cascade-delete all exceptions pointing to this deleted schedule
+        try {
+            const exSnap = await window.db.collection('scheduleExceptions').where('scheduleId', '==', id).get();
+            if (!exSnap.empty) {
+                const batch = window.db.batch();
+                exSnap.docs.forEach(d => batch.delete(d.ref));
+                await batch.commit();
+            }
+        } catch (e) {
+            console.warn('Cascade delete scheduleExceptions error:', e);
+        }
     },
 
     // === SCHEDULE EXCEPTIONS (Lịch bù) ===

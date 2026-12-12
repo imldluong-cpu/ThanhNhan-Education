@@ -29,6 +29,119 @@ Router.register('schedule', async (container) => {
 
     function getClassName(id) { return (classes.find(c => c.id === id) || {}).name || '?'; }
 
+    function formatLocalDateStr(dateObj) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    function addDaysLocalStr(dateStr, days) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const dt = new Date(y, m - 1, d + days);
+        return formatLocalDateStr(dt);
+    }
+
+    // First actual calendar date >= fromDateStr matching dbDayOfWeek (2=Mon..7=Sat, 8=Sun)
+    function getFirstOccurrenceDate(fromDateStr, dbDayOfWeek) {
+        const base = fromDateStr || formatLocalDateStr(new Date());
+        const [y, m, d] = base.split('-').map(Number);
+        for (let offset = 0; offset < 7; offset++) {
+            const candidate = new Date(y, m - 1, d + offset);
+            let cDbDay = candidate.getDay() + 1;
+            if (cDbDay === 1) cDbDay = 8;
+            if (cDbDay === dbDayOfWeek) return formatLocalDateStr(candidate);
+        }
+        return base;
+    }
+
+    function isRecurringScheduleActiveFrom(s, firstOccDate, currentClasses) {
+        if (s.specificDate) return false;
+        const c = currentClasses.find(x => x.id === s.classId);
+        // Ignore orphan schedules of deleted classes or inactive classes
+        if (!c || c.status === 'inactive') return false;
+        if (c.endDate && c.endDate < firstOccDate) return false;
+        // Ignore schedules that already ended before the new schedule's first occurrence
+        if (s.endDate && s.endDate < firstOccDate) return false;
+        return true;
+    }
+
+    function formatConflictDetail(conflict) {
+        const clsName = getClassName(conflict.classId);
+        const dayLabel = dayNames[(conflict.dayOfWeek || 2) - 2] || `Thứ ${conflict.dayOfWeek}`;
+        const sStart = conflict.startDate || conflict.effectiveFrom;
+        const rangeParts = [];
+        if (sStart) rangeParts.push(`từ ${DB.formatDate ? DB.formatDate(sStart) : sStart}`);
+        if (conflict.endDate) rangeParts.push(`đến ${DB.formatDate ? DB.formatDate(conflict.endDate) : conflict.endDate}`);
+        const rangeText = rangeParts.length > 0 ? ` (${rangeParts.join(' ')})` : '';
+        return `<strong>${clsName}</strong> — ${dayLabel}, ${conflict.startTime} → ${conflict.endTime} tại phòng <strong>${conflict.room}</strong>${rangeText}`;
+    }
+
+    function showRoomConflictModal(conflicts, onDeleteOldAndSave, onForceSave) {
+        const uniqueConflicts = [];
+        const seenIds = new Set();
+        conflicts.forEach(c => {
+            if (c && c.id && !seenIds.has(c.id)) {
+                seenIds.add(c.id);
+                uniqueConflicts.push(c);
+            }
+        });
+
+        const listHtml = uniqueConflicts.map(c => `<li style="margin-bottom:6px;">${formatConflictDetail(c)}</li>`).join('');
+        Modal.show({
+            title: '⚠️ Phát hiện lịch cũ đang trùng phòng',
+            content: `
+                <p style="font-size:14px;color:var(--text-secondary);margin-bottom:10px;">
+                    Trong hệ thống đang còn lưu lịch định kỳ trùng khung giờ và phòng học:
+                </p>
+                <ul style="padding-left:18px;margin-bottom:14px;font-size:13.5px;color:var(--text-primary);background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.25);border-radius:8px;padding:10px 12px 6px 26px;">
+                    ${listHtml}
+                </ul>
+                <p style="font-size:13px;color:var(--text-muted);">
+                    Nếu đây là lịch cũ bạn đã bỏ hoặc không còn dùng, nhấn <strong>"Xóa lịch cũ & Lưu mới"</strong> để xóa sạch khỏi bộ nhớ và lưu ngay lịch mới.
+                </p>
+            `,
+            footer: `
+                <button class="btn btn-secondary" onclick="Modal.close()">Hủy / Đổi lại</button>
+                <button class="btn btn-warning" id="conflict-force-btn">Vẫn lưu trùng</button>
+                <button class="btn btn-danger" id="conflict-replace-btn">🗑️ Xóa lịch cũ & Lưu mới</button>
+            `
+        });
+
+        const replaceBtn = document.getElementById('conflict-replace-btn');
+        if (replaceBtn) {
+            replaceBtn.onclick = async () => {
+                replaceBtn.disabled = true;
+                replaceBtn.textContent = 'Đang xử lý...';
+                try {
+                    for (const c of uniqueConflicts) {
+                        await DB.deleteSchedule(c.id);
+                    }
+                    await onDeleteOldAndSave();
+                } catch (e) {
+                    replaceBtn.disabled = false;
+                    replaceBtn.textContent = '🗑️ Xóa lịch cũ & Lưu mới';
+                    Toast.error('Lỗi', e.message);
+                }
+            };
+        }
+
+        const forceBtn = document.getElementById('conflict-force-btn');
+        if (forceBtn) {
+            forceBtn.onclick = async () => {
+                forceBtn.disabled = true;
+                forceBtn.textContent = 'Đang lưu...';
+                try {
+                    await onForceSave();
+                } catch (e) {
+                    forceBtn.disabled = false;
+                    forceBtn.textContent = 'Vẫn lưu trùng';
+                    Toast.error('Lỗi', e.message);
+                }
+            };
+        }
+    }
+
     function timeToSlot(time) {
         return timeSlots.indexOf(time);
     }
@@ -234,16 +347,13 @@ Router.register('schedule', async (container) => {
                     
                     dayEvents.forEach(s => {
                         const c = classes.find(x => x.id === s.classId);
-                        if (c && c.startDate && dateStr < c.startDate) return; // Skip if before class start date
-                        if (c && c.endDate && dateStr > c.endDate) return;
+                        if (!c || c.status === 'inactive') return; // Skip deleted or inactive classes
+                        if (c.startDate && dateStr < c.startDate) return; // Skip if before class start date
+                        if (c.endDate && dateStr > c.endDate) return;
 
                         // Check schedule-level start/effective and end boundaries
                         const sStart = s.startDate || s.effectiveFrom;
-                        if (sStart && dateStr < sStart) {
-                            // Only skip if an older schedule record exists for this class before sStart
-                            const hasOlderRecord = filtered.some(other => other.id !== s.id && other.classId === s.classId && (!other.endDate || other.endDate >= dateStr));
-                            if (hasOlderRecord) return;
-                        }
+                        if (sStart && dateStr < sStart) return;
                         if (s.endDate && dateStr > s.endDate) return;
 
                         const exception = scheduleExceptions.find(ex => ex.scheduleId === s.id && ex.originalDate === dateStr);
@@ -269,6 +379,8 @@ Router.register('schedule', async (container) => {
                 // Generate one-off events (with specificDate)
                 const oneOffEvents = filtered.filter(s => s.specificDate);
                 oneOffEvents.forEach(s => {
+                    const c = classes.find(x => x.id === s.classId);
+                    if (!c || c.status === 'inactive') return;
                     if (s.specificDate >= startStr && s.specificDate <= endStr) {
                         const color = getClassColor(s.classId, s.room);
                         const roomOrder = getRoomIndex(s.room, s.classId);
@@ -294,7 +406,8 @@ Router.register('schedule', async (container) => {
                         const d = new Date(ex.newDate);
                         if (d >= start && d < end) {
                             const originalSch = schedules.find(s => s.id === ex.scheduleId);
-                            if (originalSch && (!filterClassId || originalSch.classId === filterClassId)) {
+                            const origCls = originalSch ? classes.find(x => x.id === originalSch.classId) : null;
+                            if (originalSch && origCls && origCls.status !== 'inactive' && (!filterClassId || originalSch.classId === filterClassId)) {
                                 const exRoom = ex.newRoom || (originalSch ? originalSch.room : '');
                                 const color = getClassColor(originalSch.classId, exRoom);
                                 const roomOrder = getRoomIndex(exRoom, originalSch.classId);
@@ -357,7 +470,7 @@ Router.register('schedule', async (container) => {
                 const startTime = newStart.toTimeString().substring(0, 5);
                 const endTime = newEnd.toTimeString().substring(0, 5);
                 
-                const newDateStr = newStart.toISOString().split('T')[0];
+                const newDateStr = formatLocalDateStr(newStart);
                 const isException = ev.extendedProps.isException;
 
                 Modal.confirm({
@@ -388,9 +501,7 @@ Router.register('schedule', async (container) => {
 
                         const sch = schedules.find(s => s.id === ev.groupId);
                         if (sch) {
-                            const effDateObj = new Date(newDateStr + 'T00:00:00');
-                            effDateObj.setDate(effDateObj.getDate() - 1);
-                            const prevDayStr = effDateObj.toISOString().split('T')[0];
+                            const prevDayStr = addDaysLocalStr(newDateStr, -1);
 
                             if (sch.startDate && newDateStr <= sch.startDate) {
                                 await DB.updateSchedule(ev.groupId, {
@@ -732,6 +843,8 @@ Router.register('schedule', async (container) => {
                     const oneOffConflict = allDB.find(s => {
                         if (!s.specificDate || s.specificDate !== dateStr) return false;
                         if (s.room !== room) return false;
+                        const c = currentClasses.find(x => x.id === s.classId);
+                        if (!c || c.status === 'inactive') return false;
                         return startTime < s.endTime && endTime > s.startTime;
                     });
                     if (oneOffConflict) {
@@ -750,6 +863,11 @@ Router.register('schedule', async (container) => {
                             if (!c || c.status === 'inactive') return false;
                             if (c.startDate && dateStr < c.startDate) return false;
                             if (c.endDate && dateStr > c.endDate) return false;
+
+                            // Check schedule-level startDate / effectiveFrom / endDate
+                            const sStart = s.startDate || s.effectiveFrom;
+                            if (sStart && dateStr < sStart) return false;
+                            if (s.endDate && dateStr > s.endDate) return false;
 
                             // Check if this recurring session is cancelled or moved away on dateStr
                             const hasException = currentExceptions.some(ex => ex.scheduleId === s.id && ex.originalDate === dateStr);
@@ -881,54 +999,67 @@ Router.register('schedule', async (container) => {
                 const endEl = row.querySelector(`[id^="sa-end"]`);
                 const roomEl = row.querySelector(`[id^="sa-room"]`);
                 if (dayEl && startEl && endEl) {
-                    toAdd.push({
+                    const newItem = {
                         classId,
                         dayOfWeek: parseInt(dayEl.value),
                         startTime: startEl.value,
                         endTime: endEl.value,
                         room: roomEl ? roomEl.value : ''
-                    });
+                    };
+                    if (startDate) newItem.startDate = startDate;
+                    toAdd.push(newItem);
                 }
             });
 
             if (toAdd.length === 0) return;
 
-            try {
-                const allDB = await DB.getSchedules();
-                for (const item of toAdd) {
-                    if (!item.room || item.room === 'Online') continue;
-                    const checkDate = startDate || new Date().toISOString().split('T')[0];
-                    const conflict = allDB.find(s => 
-                        !s.specificDate &&
-                        s.dayOfWeek === item.dayOfWeek && 
-                        s.room === item.room && 
-                        item.startTime < s.endTime && item.endTime > s.startTime &&
-                        (!s.endDate || s.endDate >= checkDate) &&
-                        (!s.startDate || s.startDate <= checkDate)
-                    );
-                    if (conflict) { 
-                        Toast.error('Trùng phòng học', `Phòng ${item.room} đã có lớp ${getClassName(conflict.classId)} từ ${conflict.startTime} đến ${conflict.endTime}`); 
-                        return; 
-                    }
-                }
-
+            const executeSave = async () => {
                 await DB.addSchedulesBatch(toAdd);
                 
-                // Update class room and startDate if needed
+                // Update class room (and startDate ONLY if class had no startDate yet, so past weeks are never hidden)
                 const roomToUpdate = toAdd.find(s => s.room)?.room;
-                if (roomToUpdate || startDate) {
-                    const updateData = {};
-                    if (roomToUpdate) updateData.room = roomToUpdate;
-                    if (startDate) updateData.startDate = startDate;
+                const c = classes.find(x => x.id === classId);
+                const updateData = {};
+                if (roomToUpdate) updateData.room = roomToUpdate;
+                if (startDate && c && !c.startDate) updateData.startDate = startDate;
+                if (Object.keys(updateData).length > 0) {
                     await DB.updateClass(classId, updateData);
-                    const c = classes.find(x => x.id === classId);
                     if (c) Object.assign(c, updateData);
                 }
 
                 Modal.close();
                 Toast.success('Đã thêm ' + toAdd.length + ' lịch học');
                 schedules = await DB.getSchedules();
+                scheduleExceptions = await DB.getScheduleExceptions();
                 render();
+            };
+
+            try {
+                const [allDB, currentClasses] = await Promise.all([
+                    DB.getSchedules(),
+                    DB.getClasses()
+                ]);
+                classes = currentClasses;
+
+                const conflicts = [];
+                for (const item of toAdd) {
+                    if (!item.room || item.room === 'Online') continue;
+                    const firstOccDate = getFirstOccurrenceDate(startDate, item.dayOfWeek);
+                    const matched = allDB.filter(s =>
+                        isRecurringScheduleActiveFrom(s, firstOccDate, currentClasses) &&
+                        s.dayOfWeek === item.dayOfWeek &&
+                        s.room === item.room &&
+                        item.startTime < s.endTime && item.endTime > s.startTime
+                    );
+                    conflicts.push(...matched);
+                }
+
+                if (conflicts.length > 0) {
+                    showRoomConflictModal(conflicts, executeSave, executeSave);
+                    return;
+                }
+
+                await executeSave();
             } catch(e) { Toast.error('Lỗi', e.message); }
         },
 
@@ -1090,64 +1221,69 @@ Router.register('schedule', async (container) => {
                 if (!startTime || !endTime) { Toast.warning('Nhập giờ', 'Vui lòng chọn đầy đủ giờ học'); return; }
                 if (startTime >= endTime) { Toast.warning('Giờ không hợp lệ', 'Giờ bắt đầu phải trước giờ kết thúc'); return; }
 
-                if (room && room !== 'Online') {
-                    const allDB = await DB.getSchedules();
-                    const conflict = allDB.find(s => 
-                        s.id !== id &&
-                        !s.specificDate &&
-                        s.dayOfWeek === dayOfWeek && 
-                        s.room === room && 
-                        startTime < s.endTime && endTime > s.startTime &&
-                        (!s.endDate || s.endDate >= effectiveDateStr) &&
-                        (!s.startDate || s.startDate <= effectiveDateStr)
-                    );
-                    if (conflict) { 
-                        Toast.error('Trùng phòng học', `Phòng ${room} đã có lớp ${getClassName(conflict.classId)} từ ${conflict.startTime} đến ${conflict.endTime}`); 
-                        return; 
-                    }
-                }
+                const executeEditSave = async () => {
+                    if (applyScope === 'from_date' && effectiveDateStr) {
+                        const prevDayStr = addDaysLocalStr(effectiveDateStr, -1);
 
-                if (applyScope === 'from_date' && effectiveDateStr) {
-                    const effDateObj = new Date(effectiveDateStr + 'T00:00:00');
-                    effDateObj.setDate(effDateObj.getDate() - 1);
-                    const prevDayStr = effDateObj.toISOString().split('T')[0];
+                        if (sch.startDate && effectiveDateStr <= sch.startDate) {
+                            await DB.updateSchedule(id, {
+                                classId, dayOfWeek, startTime, endTime, room, startDate: effectiveDateStr
+                            });
+                        } else {
+                            // 1. End old schedule on prevDayStr
+                            await DB.updateSchedule(id, { endDate: prevDayStr });
 
-                    if (sch.startDate && effectiveDateStr <= sch.startDate) {
-                        await DB.updateSchedule(id, {
-                            classId, dayOfWeek, startTime, endTime, room, startDate: effectiveDateStr
-                        });
+                            // 2. Create new schedule starting from effectiveDateStr
+                            await DB.addSchedule({
+                                classId,
+                                dayOfWeek,
+                                startTime,
+                                endTime,
+                                room: room || '',
+                                startDate: effectiveDateStr
+                            });
+                        }
                     } else {
-                        // 1. End old schedule on prevDayStr
-                        await DB.updateSchedule(id, { endDate: prevDayStr });
-
-                        // 2. Create new schedule starting from effectiveDateStr
-                        await DB.addSchedule({
-                            classId,
-                            dayOfWeek,
-                            startTime,
-                            endTime,
-                            room: room || '',
-                            startDate: effectiveDateStr
+                        await DB.updateSchedule(id, {
+                            classId, dayOfWeek, startTime, endTime, room,
+                            endDate: null
                         });
                     }
-                } else {
-                    await DB.updateSchedule(id, {
-                        classId, dayOfWeek, startTime, endTime, room,
-                        endDate: null
-                    });
-                }
-                
-                if (room) {
-                    await DB.updateClass(classId, { room: room });
-                    const c = classes.find(x => x.id === classId);
-                    if (c) c.room = room;
+                    
+                    if (room) {
+                        await DB.updateClass(classId, { room: room });
+                        const c = classes.find(x => x.id === classId);
+                        if (c) c.room = room;
+                    }
+
+                    Modal.close();
+                    schedules = await DB.getSchedules();
+                    scheduleExceptions = await DB.getScheduleExceptions();
+                    render();
+                    Toast.success('Đã cập nhật');
+                };
+
+                if (room && room !== 'Online') {
+                    const [allDB, currentClasses] = await Promise.all([
+                        DB.getSchedules(),
+                        DB.getClasses()
+                    ]);
+                    classes = currentClasses;
+                    const firstOccDate = getFirstOccurrenceDate(applyScope === 'from_date' ? effectiveDateStr : formatLocalDateStr(new Date()), dayOfWeek);
+                    const conflicts = allDB.filter(s =>
+                        s.id !== id &&
+                        isRecurringScheduleActiveFrom(s, firstOccDate, currentClasses) &&
+                        s.dayOfWeek === dayOfWeek &&
+                        s.room === room &&
+                        startTime < s.endTime && endTime > s.startTime
+                    );
+                    if (conflicts.length > 0) {
+                        showRoomConflictModal(conflicts, executeEditSave, executeEditSave);
+                        return;
+                    }
                 }
 
-                Modal.close();
-                schedules = await DB.getSchedules();
-                scheduleExceptions = await DB.getScheduleExceptions();
-                render();
-                Toast.success('Đã cập nhật');
+                await executeEditSave();
             } catch(e) { Toast.error('Lỗi', e.message); }
         },
 
@@ -1157,7 +1293,7 @@ Router.register('schedule', async (container) => {
                 Modal.bindConfirm(async () => {
                     try {
                         await DB.deleteScheduleException(exceptionId);
-                        scheduleExceptions = scheduleExceptions.filter(e => e.id !== exceptionId);
+                        scheduleExceptions = await DB.getScheduleExceptions();
                         render();
                         Toast.success('Đã khôi phục lịch gốc');
                     } catch(e) { Toast.error('Lỗi', e.message); }
@@ -1177,7 +1313,8 @@ Router.register('schedule', async (container) => {
                 Modal.bindConfirm(async () => {
                     try {
                         await DB.deleteSchedule(id);
-                        schedules = schedules.filter(s => s.id !== id);
+                        schedules = await DB.getSchedules();
+                        scheduleExceptions = await DB.getScheduleExceptions();
                         render();
                         Toast.success('Đã xóa buổi học');
                     } catch(e) { Toast.error('Lỗi', e.message); }
@@ -1189,26 +1326,43 @@ Router.register('schedule', async (container) => {
                     dateFmt = `${d}/${m}/${y}`;
                 }
                 Modal.show({
-                    title: 'Xóa lịch học',
+                    title: 'Xóa lịch học định kỳ',
                     content: `
-                        <p style="margin-bottom: 12px; font-size: 15px;">Bạn muốn xóa buổi học ngày <strong>${dateFmt}</strong> hay xóa toàn bộ lịch định kỳ này của môn học?</p>
+                        <p style="margin-bottom: 10px; font-size: 14px; color: var(--text-secondary);">Chọn cách xóa lịch buổi học ngày <strong>${dateFmt}</strong>:</p>
+                        <ul style="font-size: 13px; color: var(--text-muted); padding-left: 18px; line-height: 1.6;">
+                            <li><strong>Nghỉ 1 buổi này:</strong> Chỉ ẩn duy nhất ngày ${dateFmt}, các tuần sau vẫn giữ nguyên.</li>
+                            ${occurrenceDate ? `<li><strong>Xóa từ ${dateFmt} trở đi:</strong> Giữ lại lịch sử các tuần cũ và giải phóng hoàn toàn phòng học từ ngày ${dateFmt} trở về sau.</li>` : ''}
+                            <li><strong>Xóa toàn bộ:</strong> Xóa vĩnh viễn lịch định kỳ này khỏi hệ thống.</li>
+                        </ul>
                     `,
                     footer: `
                         <button class="btn btn-secondary" onclick="Modal.close()">Hủy</button>
-                        <button class="btn btn-warning" onclick="SchedulePage._processRemove('${id}', '${occurrenceDate}', false)">Xóa 1 buổi này</button>
-                        <button class="btn btn-danger" onclick="SchedulePage._processRemove('${id}', null, true)">Xóa toàn bộ</button>
+                        <button class="btn btn-warning" onclick="SchedulePage._processRemove('${id}', '${occurrenceDate}', 'single')">Nghỉ 1 buổi này</button>
+                        ${occurrenceDate ? `<button class="btn btn-primary" onclick="SchedulePage._processRemove('${id}', '${occurrenceDate}', 'from_date')">Xóa từ ${dateFmt} trở đi</button>` : ''}
+                        <button class="btn btn-danger" onclick="SchedulePage._processRemove('${id}', '${occurrenceDate}', 'all')">Xóa toàn bộ</button>
                     `
                 });
             }
         },
 
-        async _processRemove(id, occurrenceDate, isAll) {
+        async _processRemove(id, occurrenceDate, mode) {
             Modal.close();
             try {
-                if (isAll) {
+                // Backward compatibility if boolean is passed
+                const action = mode === true ? 'all' : (mode === false ? 'single' : mode);
+                if (action === 'all') {
                     await DB.deleteSchedule(id);
-                    schedules = schedules.filter(s => s.id !== id);
-                    Toast.success('Đã xóa toàn bộ lịch định kỳ');
+                    Toast.success('Đã xóa hoàn toàn lịch định kỳ');
+                } else if (action === 'from_date' && occurrenceDate) {
+                    const sch = schedules.find(s => s.id === id);
+                    const sStart = sch ? (sch.startDate || sch.effectiveFrom) : null;
+                    if (sStart && occurrenceDate <= sStart) {
+                        await DB.deleteSchedule(id);
+                    } else {
+                        const prevDayStr = addDaysLocalStr(occurrenceDate, -1);
+                        await DB.updateSchedule(id, { endDate: prevDayStr });
+                    }
+                    Toast.success('Đã kết thúc lịch từ ngày ' + (DB.formatDate ? DB.formatDate(occurrenceDate) : occurrenceDate));
                 } else if (occurrenceDate) {
                     const exData = {
                         scheduleId: id,
@@ -1219,11 +1373,11 @@ Router.register('schedule', async (container) => {
                         newRoom: null,
                         note: 'Nghỉ học'
                     };
-                    const docRef = await DB.addScheduleException(exData);
-                    exData.id = docRef.id;
-                    scheduleExceptions.push(exData);
-                    Toast.success('Đã xóa buổi học');
+                    await DB.addScheduleException(exData);
+                    Toast.success('Đã đánh dấu nghỉ buổi học');
                 }
+                schedules = await DB.getSchedules();
+                scheduleExceptions = await DB.getScheduleExceptions();
                 render();
             } catch(e) { Toast.error('Lỗi', e.message); }
         },
