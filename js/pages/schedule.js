@@ -938,12 +938,16 @@ Router.register('schedule', async (container) => {
                     </div>`;
             }
 
+            const preCls = classes.find(c => c.id === preselectClassId);
+            const defaultStartDate = preCls && preCls.startDate ? preCls.startDate : '';
+
             return `
                 <div class="form-row">
                     <div class="form-group"><label class="form-label">Lớp *</label>
-                        <select class="select" id="sa-class"><option value="">Chọn lớp</option>${classes.map(c => `<option value="${c.id}" ${c.id === preselectClassId ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
+                        <select class="select" id="sa-class" onchange="SchedulePage.onAddClassChange(this.value)"><option value="">Chọn lớp</option>${classes.map(c => `<option value="${c.id}" ${c.id === preselectClassId ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
                     <div class="form-group"><label class="form-label">Ngày bắt đầu (Tùy chọn)</label>
-                        <input type="date" class="input" id="sa-start-date" value="${DB.today()}">
+                        <input type="date" class="input" id="sa-start-date" value="${defaultStartDate}">
+                        <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">Để trống để hiện ở tất cả các tuần</div>
                     </div>
                 </div>
                 <div class="form-group">
@@ -955,6 +959,13 @@ Router.register('schedule', async (container) => {
                     <div id="schedule-rows">${rowsHtml}</div>
                 </div>
             `;
+        },
+
+        onAddClassChange(classId) {
+            const startInput = document.getElementById('sa-start-date');
+            if (!startInput) return;
+            const c = classes.find(x => x.id === classId);
+            startInput.value = (c && c.startDate) ? c.startDate : '';
         },
 
         addScheduleRow() {
@@ -1016,12 +1027,12 @@ Router.register('schedule', async (container) => {
             const executeSave = async () => {
                 await DB.addSchedulesBatch(toAdd);
                 
-                // Update class room (and startDate ONLY if class had no startDate yet, so past weeks are never hidden)
+                // Update class room (and startDate if class had none or new startDate is earlier)
                 const roomToUpdate = toAdd.find(s => s.room)?.room;
                 const c = classes.find(x => x.id === classId);
                 const updateData = {};
                 if (roomToUpdate) updateData.room = roomToUpdate;
-                if (startDate && c && !c.startDate) updateData.startDate = startDate;
+                if (startDate && c && (!c.startDate || startDate < c.startDate)) updateData.startDate = startDate;
                 if (Object.keys(updateData).length > 0) {
                     await DB.updateClass(classId, updateData);
                     if (c) Object.assign(c, updateData);
@@ -1227,7 +1238,9 @@ Router.register('schedule', async (container) => {
 
                         if (sch.startDate && effectiveDateStr <= sch.startDate) {
                             await DB.updateSchedule(id, {
-                                classId, dayOfWeek, startTime, endTime, room, startDate: effectiveDateStr
+                                classId, dayOfWeek, startTime, endTime, room,
+                                startDate: effectiveDateStr,
+                                effectiveFrom: null
                             });
                         } else {
                             // 1. End old schedule on prevDayStr
@@ -1246,14 +1259,21 @@ Router.register('schedule', async (container) => {
                     } else {
                         await DB.updateSchedule(id, {
                             classId, dayOfWeek, startTime, endTime, room,
+                            startDate: null,
+                            effectiveFrom: null,
                             endDate: null
                         });
                     }
                     
-                    if (room) {
-                        await DB.updateClass(classId, { room: room });
-                        const c = classes.find(x => x.id === classId);
-                        if (c) c.room = room;
+                    const c = classes.find(x => x.id === classId);
+                    const clsUpdate = {};
+                    if (room) clsUpdate.room = room;
+                    if (applyScope === 'from_date' && effectiveDateStr && c && c.startDate && effectiveDateStr < c.startDate) {
+                        clsUpdate.startDate = effectiveDateStr;
+                    }
+                    if (Object.keys(clsUpdate).length > 0) {
+                        await DB.updateClass(classId, clsUpdate);
+                        if (c) Object.assign(c, clsUpdate);
                     }
 
                     Modal.close();
