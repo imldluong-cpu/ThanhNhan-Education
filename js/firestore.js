@@ -188,6 +188,11 @@ const DB = {
         return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     },
 
+    async getAllGrades() {
+        const snap = await window.db.collection('grades').get();
+        return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    },
+
     async addGrade(data) {
         data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
         return await window.db.collection('grades').add(data);
