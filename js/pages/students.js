@@ -372,13 +372,14 @@ Router.register('students', async (container) => {
                     </div>
                     <div class="form-row">
                         <div class="form-group">
-                            <label class="form-label">Ưu đãi học phí</label>
+                            <label class="form-label">Ưu đãi học phí (Tối đa 20%)</label>
                             <select class="select" id="bulk-discount">
                                 <option value="">-- Giữ nguyên --</option>
                                 <option value="0">Không có ưu đãi</option>
-                                <option value="0.05">Ưu đãi 5% (Nhóm 2 HS hoặc 2 môn)</option>
-                                <option value="0.10">Ưu đãi 10% (Nhóm 3 HS hoặc từ 3 môn)</option>
-                                <option value="0.20">Ưu đãi 20% (Nhóm từ 5 HS)</option>
+                                <option value="0.05">Ưu đãi 5% (Nhóm 2 HS / 2 môn / Giới thiệu 1 bạn)</option>
+                                <option value="0.10">Ưu đãi 10% (Nhóm 3 HS / ≥3 môn / Giới thiệu 2 bạn)</option>
+                                <option value="0.15">Ưu đãi 15% (Giới thiệu ≥3 bạn / Cộng dồn ưu đãi)</option>
+                                <option value="0.20">Ưu đãi 20% (Nhóm ≥5 HS / Cộng dồn tối đa 20%)</option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -616,13 +617,15 @@ Router.register('students', async (container) => {
                     </div>
                     <div class="form-row" style="margin-top:16px;background:var(--primary-50);padding:12px;border-radius:8px;">
                         <div class="form-group">
-                            <label class="form-label">Ưu đãi học phí</label>
+                            <label class="form-label">Ưu đãi học phí (Tối đa 20%)</label>
                             <select class="select" id="s-discount" onchange="StudentsPage.calcTuition()">
                                 <option value="0">Không có ưu đãi</option>
-                                <option value="0.05">Ưu đãi 5% (Nhóm 2 HS hoặc 2 môn)</option>
-                                <option value="0.10">Ưu đãi 10% (Nhóm 3 HS hoặc từ 3 môn)</option>
-                                <option value="0.20">Ưu đãi 20% (Nhóm từ 5 HS)</option>
+                                <option value="0.05">Ưu đãi 5% (Nhóm 2 HS / 2 môn / Giới thiệu 1 bạn)</option>
+                                <option value="0.10">Ưu đãi 10% (Nhóm 3 HS / ≥3 môn / Giới thiệu 2 bạn)</option>
+                                <option value="0.15">Ưu đãi 15% (Giới thiệu ≥3 bạn / Cộng dồn ưu đãi)</option>
+                                <option value="0.20">Ưu đãi 20% (Nhóm ≥5 HS / Cộng dồn tối đa 20%)</option>
                             </select>
+                            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Giới thiệu bạn mới: 1 bạn 5% • 2 bạn 10% • ≥3 bạn 15% (duy trì hằng tháng, cộng dồn tối đa 20%).</div>
                         </div>
                         <div class="form-group">
                             <label class="form-label">Thành tiền cần thu (VNĐ)</label>
@@ -649,10 +652,20 @@ Router.register('students', async (container) => {
             });
         },
 
-        getDefaultFee(gradeStr) {
+        getDefaultFee(gradeStr, className = '') {
+            const lowerCls = (className || '').toLowerCase();
+            const isOneOnOne = lowerCls.includes('1:1') || lowerCls.includes('1 kèm 1') || lowerCls.includes('kèm riêng');
             const match = (gradeStr || '').match(/\d+/);
             if (!match) return 0;
-            const g = parseInt(match[0]);
+            const g = parseInt(match[0], 10);
+            if (isOneOnOne) {
+                if (g >= 1 && g <= 5) return 1000000;
+                if (g >= 6 && g <= 8) return 1100000;
+                if (g === 9) return 1200000;
+                if (g >= 10 && g <= 11) return 1300000;
+                if (g === 12) return 1500000;
+                return 0;
+            }
             if (g >= 1 && g <= 5) return 500000;
             if (g === 6) return 525000;
             if (g === 7) return 550000;
@@ -671,8 +684,8 @@ Router.register('students', async (container) => {
                 if (cb.checked) {
                     if (!feeInput.value || parseInt(feeInput.value, 10) === 0) {
                         const gradeText = (document.getElementById('s-grade')?.value || '').trim();
-                        const defaultFee = StudentsPage.getDefaultFee(gradeText);
                         const cls = classes.find(c => c.id === classId);
+                        const defaultFee = StudentsPage.getDefaultFee(gradeText, cls ? cls.name : '');
                         if (cls && cls.fee > 0) {
                             feeInput.value = cls.fee;
                         } else if (defaultFee > 0) {
@@ -686,12 +699,12 @@ Router.register('students', async (container) => {
 
         autoFillFees() {
             const gradeText = (document.getElementById('s-grade')?.value || '').trim();
-            const defaultFee = StudentsPage.getDefaultFee(gradeText);
 
             document.querySelectorAll('.edit-class-cb:checked').forEach(cb => {
                 const feeInput = document.getElementById('edit-fee-' + cb.value);
                 if (!feeInput) return;
                 const cls = classes.find(c => c.id === cb.value);
+                const defaultFee = StudentsPage.getDefaultFee(gradeText, cls ? cls.name : '');
                 if (cls && cls.fee > 0) {
                     if (!feeInput.value || feeInput.value === '0') feeInput.value = cls.fee;
                 } else if (defaultFee > 0) {
@@ -869,13 +882,15 @@ Router.register('students', async (container) => {
                                 <option value="inactive" ${s.status === 'inactive' ? 'selected' : ''}>Nghỉ học</option>
                             </select>
                         </div>
-                        <div class="form-group"><label class="form-label">Ưu đãi học phí</label>
+                        <div class="form-group"><label class="form-label">Ưu đãi học phí (Tối đa 20%)</label>
                             <select class="select" id="s-discount" onchange="StudentsPage.calcTuition()">
                                 <option value="0" ${!s.discount ? 'selected' : ''}>Không có ưu đãi</option>
-                                <option value="0.05" ${s.discount === 0.05 ? 'selected' : ''}>Ưu đãi 5% (Nhóm 2 HS hoặc 2 môn)</option>
-                                <option value="0.10" ${s.discount === 0.1 ? 'selected' : ''}>Ưu đãi 10% (Nhóm 3 HS hoặc từ 3 môn)</option>
-                                <option value="0.20" ${s.discount === 0.2 ? 'selected' : ''}>Ưu đãi 20% (Nhóm từ 5 HS)</option>
+                                <option value="0.05" ${Math.abs((s.discount || 0) - 0.05) < 0.001 ? 'selected' : ''}>Ưu đãi 5% (Nhóm 2 HS / 2 môn / Giới thiệu 1 bạn)</option>
+                                <option value="0.10" ${Math.abs((s.discount || 0) - 0.10) < 0.001 ? 'selected' : ''}>Ưu đãi 10% (Nhóm 3 HS / ≥3 môn / Giới thiệu 2 bạn)</option>
+                                <option value="0.15" ${Math.abs((s.discount || 0) - 0.15) < 0.001 ? 'selected' : ''}>Ưu đãi 15% (Giới thiệu ≥3 bạn / Cộng dồn ưu đãi)</option>
+                                <option value="0.20" ${Math.abs((s.discount || 0) - 0.20) < 0.001 ? 'selected' : ''}>Ưu đãi 20% (Nhóm ≥5 HS / Cộng dồn tối đa 20%)</option>
                             </select>
+                            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Giới thiệu bạn mới: 1 bạn 5% • 2 bạn 10% • ≥3 bạn 15% (duy trì hằng tháng, cộng dồn tối đa 20%).</div>
                         </div>
                     </div>
                     <div class="form-group">

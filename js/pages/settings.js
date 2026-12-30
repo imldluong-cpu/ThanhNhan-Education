@@ -49,27 +49,35 @@ Router.register('settings', async (container) => {
                 <!-- Tuition Settings Info -->
                 <div class="card">
                     <div class="card-header">
-                        <h3>💰 Quy định Tài chính</h3>
+                        <h3>💰 Quy định Tài chính (Cập nhật tháng 12/2026)</h3>
                     </div>
                     <div class="card-body">
                         <p style="font-size:14px;color:var(--text-secondary);margin-bottom:16px;">
-                            Hệ thống đã được lập trình logic tự động nhảy số tiền học phí khi tạo/sửa lớp học, dựa trên bảng giá chuẩn mà bạn cung cấp.
+                            Hệ thống đã được lập trình logic tự động nhảy số tiền học phí khi tạo/sửa lớp học, dựa trên bảng giá chuẩn mới nhất.
                         </p>
                         <div style="background:var(--bg-glass);padding:16px;border-radius:8px;border:1px solid var(--border-color);font-size:13px;">
-                            <h4 style="margin-bottom:8px;color:var(--primary-600);">Lớp nhóm (8 buổi/tháng)</h4>
-                            <ul style="margin-left:20px;margin-bottom:16px;color:var(--text-secondary);">
-                                <li>Lớp 1-5: 500.000đ</li>
-                                <li>Lớp 6: 525.000đ | Lớp 7: 550.000đ | Lớp 8: 575.000đ</li>
-                                <li>Lớp 9: 600.000đ | Lớp 10: 625.000đ | Lớp 11: 650.000đ</li>
-                                <li>Lớp 12: 675.000đ</li>
+                            <h4 style="margin-bottom:8px;color:var(--primary-600);">A. Lớp học nhóm (2 HV trở lên, 8 buổi/tháng)</h4>
+                            <ul style="margin-left:20px;margin-bottom:14px;color:var(--text-secondary);">
+                                <li>Lớp 1–5: <strong>500.000đ</strong></li>
+                                <li>Lớp 6: <strong>525.000đ</strong> | Lớp 7: <strong>550.000đ</strong> | Lớp 8: <strong>575.000đ</strong></li>
+                                <li>Lớp 9: <strong>600.000đ</strong> | Lớp 10: <strong>625.000đ</strong> | Lớp 11: <strong>650.000đ</strong></li>
+                                <li>Lớp 12: <strong>675.000đ</strong></li>
                             </ul>
                             
-                            <h4 style="margin-bottom:8px;color:var(--accent-600);">Lớp 1 kèm 1 (8 buổi/tháng)</h4>
+                            <h4 style="margin-bottom:8px;color:var(--accent-600);">B. Lớp học 1:1 (một học viên, 8 buổi/tháng)</h4>
+                            <ul style="margin-left:20px;margin-bottom:14px;color:var(--text-secondary);">
+                                <li>Lớp 1–5: <strong>1.000.000đ</strong></li>
+                                <li>Lớp 6–8: <strong>1.100.000đ</strong></li>
+                                <li>Lớp 9: <strong>1.200.000đ</strong></li>
+                                <li>Lớp 10–11: <strong>1.300.000đ</strong></li>
+                                <li>Lớp 12: <strong>1.500.000đ</strong></li>
+                            </ul>
+
+                            <h4 style="margin-bottom:8px;color:var(--success-600);">C. Chính sách Ưu đãi học phí (Cộng dồn tối đa 20%)</h4>
                             <ul style="margin-left:20px;color:var(--text-secondary);">
-                                <li>Lớp 1-5: 1.300.000đ</li>
-                                <li>Lớp 6-8: 1.400.000đ</li>
-                                <li>Lớp 9-11: 1.500.000đ</li>
-                                <li>Lớp 12: 1.800.000đ</li>
+                                <li><strong>Đăng ký nhóm</strong> (3 tháng đầu): 2 HS (<strong>5%</strong>) | 3 HS (<strong>10%</strong>) | ≥5 HS (<strong>20%</strong>)</li>
+                                <li><strong>Đăng ký nhiều môn</strong>: 2 môn (<strong>5%</strong>) | ≥3 môn (<strong>10%</strong>)</li>
+                                <li><strong>🌟 Giới thiệu bạn học</strong> (duy trì hằng tháng theo số bạn đang học): 1 bạn (<strong>5%</strong>) | 2 bạn (<strong>10%</strong>) | ≥3 bạn (<strong>15%</strong>)</li>
                             </ul>
                         </div>
                         <p style="font-size:12px;color:var(--text-muted);margin-top:16px;">
@@ -93,10 +101,14 @@ Router.register('settings', async (container) => {
         if (!name) return 0;
         const lowerName = name.toLowerCase();
         const isOneOnOne = lowerName.includes('1:1') || lowerName.includes('1 kèm 1') || lowerName.includes('kèm riêng');
-        const match = lowerName.match(/(?:lớp|khối|\s|^|a|b|c)(\d{1,2})(?:\s|$|[a-z])/i);
+        const cleaned = lowerName
+            .replace(/1\s*:\s*1/g, ' ')
+            .replace(/1\s*kèm\s*1/g, ' ')
+            .replace(/1\s*-\s*1/g, ' ');
+        const match = cleaned.match(/(?:lớp|khối|\s|^|toán|lý|lí|hóa|hoá|anh|văn|khtn|a|b|c)(1[0-2]|[1-9])(?![0-9])/i);
         if (!match) return 0;
         
-        const grade = parseInt(match[1]);
+        const grade = parseInt(match[1], 10);
         if (grade < 1 || grade > 12) return 0;
 
         let fee = 0;

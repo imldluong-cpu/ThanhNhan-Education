@@ -271,10 +271,14 @@ Router.register('classes', async (container) => {
             
             const lowerName = name.toLowerCase();
             const isOneOnOne = lowerName.includes('1:1') || lowerName.includes('1 kèm 1') || lowerName.includes('kèm riêng');
-            const match = lowerName.match(/(?:lớp|khối|\s|^|a|b|c)(\d{1,2})(?:\s|$|[a-z])/i);
+            const cleaned = lowerName
+                .replace(/1\s*:\s*1/g, ' ')
+                .replace(/1\s*kèm\s*1/g, ' ')
+                .replace(/1\s*-\s*1/g, ' ');
+            const match = cleaned.match(/(?:lớp|khối|\s|^|toán|lý|lí|hóa|hoá|anh|văn|khtn|a|b|c)(1[0-2]|[1-9])(?![0-9])/i);
             if (!match) return;
             
-            const grade = parseInt(match[1]);
+            const grade = parseInt(match[1], 10);
             if (grade < 1 || grade > 12) return;
 
             let fee = 0;
